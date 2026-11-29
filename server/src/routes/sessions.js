@@ -28,6 +28,7 @@ router.get('/', authenticate, enforceTenantIsolation, async (req, res) => {
         this.on('payments.session_id', '=', 'charging_sessions.id')
           .andOn('payments.status', '=', db.raw('?', ['success']));
       })
+      .leftJoin('invoices', 'charging_sessions.invoice_id', 'invoices.id')
       .select(
         'charging_sessions.*',
         'users.name as user_name',
@@ -37,7 +38,11 @@ router.get('/', authenticate, enforceTenantIsolation, async (req, res) => {
         'chargers.integration_mode',
         'payments.id as payment_id',
         'payments.status as payment_status',
-        'payments.transaction_reference as payment_reference'
+        'payments.transaction_reference as payment_reference',
+        'payments.method as payment_method',
+        'invoices.status as invoice_status',
+        'invoices.month as invoice_month',
+        'invoices.year as invoice_year'
       );
 
     // Non-admin users only see their own sessions
@@ -202,6 +207,7 @@ router.get('/:sessionId', authenticate, enforceTenantIsolation, async (req, res)
         this.on('payments.session_id', '=', 'charging_sessions.id')
           .andOn('payments.status', '=', db.raw('?', ['success']));
       })
+      .leftJoin('invoices', 'charging_sessions.invoice_id', 'invoices.id')
       .select(
         'charging_sessions.*',
         'users.name as user_name',
@@ -210,7 +216,11 @@ router.get('/:sessionId', authenticate, enforceTenantIsolation, async (req, res)
         'chargers.integration_mode',
         'payments.id as payment_id',
         'payments.status as payment_status',
-        'payments.transaction_reference as payment_reference'
+        'payments.transaction_reference as payment_reference',
+        'payments.method as payment_method',
+        'invoices.status as invoice_status',
+        'invoices.month as invoice_month',
+        'invoices.year as invoice_year'
       )
       .first();
 

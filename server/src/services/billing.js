@@ -15,14 +15,28 @@ async function generateMonthlyInvoices(societyId, month, year) {
   const startDate = new Date(year, month - 1, 1).toISOString();
   const endDate = new Date(year, month, 0, 23, 59, 59).toISOString();
 
+  // Residents' finished charges with something to pay. Visitors pay per
+  // charge (they have no account to see an invoice), so they're left out.
   const sessions = await db('charging_sessions')
-    .where({ society_id: societyId, status: 'completed' })
-    .whereBetween('start_time', [startDate, endDate])
-    .select('*');
+    .join('users', 'charging_sessions.user_id', 'users.id')
+    .where({ 'charging_sessions.society_id': societyId, 'charging_sessions.status': 'completed' })
+    .where('charging_sessions.cost', '>', 0)
+    .whereNot('users.email', 'like', 'guest%@ecovoltx.public')
+    .whereBetween('charging_sessions.start_time', [startDate, endDate])
+    .select('charging_sessions.*');
+
+  // Sessions already paid on their own are never billed again on the invoice
+  const paidIds = new Set(
+    (await db('payments')
+      .whereIn('session_id', sessions.map((s) => s.id))
+      .where({ status: 'success' })
+      .select('session_id')).map((p) => p.session_id)
+  );
 
   // Group sessions by user
   const userSessions = {};
   for (const session of sessions) {
+    if (paidIds.has(session.id)) continue;
     if (!userSessions[session.user_id]) {
       userSessions[session.user_id] = [];
     }
@@ -31,14 +45,20 @@ async function generateMonthlyInvoices(societyId, month, year) {
 
   const invoices = [];
 
-  for (const [userId, userSessionList] of Object.entries(userSessions)) {
-    const totalEnergy = userSessionList.reduce((sum, s) => sum + parseFloat(s.energy_kwh), 0);
-    const totalAmount = userSessionList.reduce((sum, s) => sum + parseFloat(s.cost), 0);
-
+  for (const [userId, unpaidSessions] of Object.entries(userSessions)) {
     // Check if invoice already exists
     const existing = await db('invoices')
       .where({ user_id: parseInt(userId), society_id: societyId, month, year })
       .first();
+
+    // A paid invoice is settled; charges added later that month stay payable one by one
+    if (existing && existing.status === 'paid') continue;
+
+    const userSessionList = unpaidSessions.filter((s) => !s.invoice_id || (existing && s.invoice_id === existing.id));
+    if (!userSessionList.length) continue;
+
+    const totalEnergy = userSessionList.reduce((sum, s) => sum + parseFloat(s.energy_kwh), 0);
+    const totalAmount = userSessionList.reduce((sum, s) => sum + parseFloat(s.cost), 0);
 
     if (existing) {
       // Update existing invoice
@@ -50,6 +70,7 @@ async function generateMonthlyInvoices(societyId, month, year) {
           session_count: userSessionList.length,
           updated_at: db.fn.now(),
         });
+      await db('charging_sessions').whereIn('id', userSessionList.map((s) => s.id)).update({ invoice_id: existing.id });
       invoices.push({ ...existing, total_energy_kwh: totalEnergy, total_amount: totalAmount });
     } else {
       // Create new invoice
@@ -65,6 +86,7 @@ async function generateMonthlyInvoices(societyId, month, year) {
         status: 'pending',
         due_date: dueDate.toISOString().split('T')[0],
       });
+      await db('charging_sessions').whereIn('id', userSessionList.map((s) => s.id)).update({ invoice_id: id });
 
       invoices.push({
         id,

@@ -69,6 +69,12 @@ export default function RefundModal({ isOpen, onClose, payment, showToast, onSuc
           </button>
         </div>
 
+        {payment?.gateway_provider === 'offline' && (
+          <p role="note" style={{ fontSize: '0.82rem', lineHeight: 1.5, color: 'var(--text-secondary)', background: 'var(--bg-input)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px', marginBottom: '16px' }}>
+            This was paid directly to the admin, so refunding here only records it. Return the money to the payer yourself.
+          </p>
+        )}
+
         <form onSubmit={handleRefund}>
           <div style={{
             background: 'rgba(239, 68, 68, 0.1)',

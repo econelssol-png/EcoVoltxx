@@ -237,6 +237,8 @@ router.get('/society/:societyId', authenticate, async (req, res) => {
     const pendingPayments = payments.filter((p) => p.status === 'pending');
     const refundedPayments = payments.filter((p) => p.status === 'refunded');
 
+    const offlinePayments = realSuccessPayments.filter((p) => p.gateway_provider === 'offline');
+    const totalOfflineCollections = offlinePayments.reduce((s, p) => s + parseFloat(p.amount), 0);
     const totalRealCollections = realSuccessPayments.reduce((s, p) => s + parseFloat(p.amount), 0);
     const totalTestCollections = testSuccessPayments.reduce((s, p) => s + parseFloat(p.amount), 0);
     const totalRefunded = refundedPayments.reduce((s, p) => s + parseFloat(p.refund_amount || p.amount), 0);
@@ -249,6 +251,8 @@ router.get('/society/:societyId', authenticate, async (req, res) => {
         total_test_collections: parseFloat(totalTestCollections.toFixed(2)),
         total_refunded: parseFloat(totalRefunded.toFixed(2)),
         total_pending: parseFloat(totalPending.toFixed(2)),
+        total_offline_collections: parseFloat(totalOfflineCollections.toFixed(2)),
+        offline_transaction_count: offlinePayments.length,
         real_transaction_count: realSuccessPayments.length,
         test_transaction_count: testSuccessPayments.length,
         refund_count: refundedPayments.length,
@@ -258,6 +262,49 @@ router.get('/society/:societyId', authenticate, async (req, res) => {
   } catch (err) {
     console.error('Society payments error:', err);
     res.status(500).json({ error: 'Failed to retrieve society payments' });
+  }
+});
+
+// ── Bills due, and payments made directly to the admin ─────
+// For residents and visitors who pay the society admin in cash, by UPI to
+// the society, by bank transfer or by cheque. Society admins and super admins.
+
+router.get('/society/:societyId/due', authenticate, async (req, res) => {
+  try {
+    const societyId = parseInt(req.params.societyId, 10);
+    if (req.user.role !== 'super_admin' && !(await isSocietyAdmin(req.user.id, societyId))) {
+      return res.status(403).json({ error: 'Only the society admin can see bills due' });
+    }
+    const bills = await paymentService.listDueBills(societyId);
+    const total = bills.reduce((s, b) => s + b.amount, 0);
+    res.json({ bills, total_due: parseFloat(total.toFixed(2)) });
+  } catch (err) {
+    console.error('Bills due error:', err);
+    res.status(500).json({ error: 'Failed to load bills due' });
+  }
+});
+
+router.post('/society/:societyId/record', authenticate, async (req, res) => {
+  try {
+    const societyId = parseInt(req.params.societyId, 10);
+    if (req.user.role !== 'super_admin' && !(await isSocietyAdmin(req.user.id, societyId))) {
+      return res.status(403).json({ error: 'Only the society admin can record payments' });
+    }
+    const { type, id, method, reference, note } = req.body;
+    const payment = await paymentService.recordOfflinePayment({
+      societyId,
+      type,
+      id: parseInt(id, 10),
+      method,
+      reference,
+      note,
+      adminUserId: req.user.id,
+    });
+    res.status(201).json({ payment });
+  } catch (err) {
+    console.error('Record payment error:', err.message);
+    if (err.name === 'PaymentError') return sendError(res, err);
+    res.status(500).json({ error: 'Failed to record the payment' });
   }
 });
 

@@ -286,6 +286,18 @@ class AdminApiService {
     return this.request(`/payments/society/${societyId}`);
   }
 
+  // Bills still to collect, and payments made directly to the admin
+  getDueBills(societyId) {
+    return this.request(`/payments/society/${societyId}/due`);
+  }
+
+  recordPayment(societyId, data) {
+    return this.request(`/payments/society/${societyId}/record`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
   refundPayment(paymentId, data) {
     return this.request(`/payments/${paymentId}/refund`, {
       method: 'POST',

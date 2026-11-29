@@ -16,6 +16,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import adminApi from '../services/api';
+import BillsDue from './BillsDue';
 
 export default function PaymentsTab({ societyId, showToast, onOpenRefund, onOpenReceipt }) {
   const [payments, setPayments] = useState([]);
@@ -145,7 +146,8 @@ export default function PaymentsTab({ societyId, showToast, onOpenRefund, onOpen
             ₹{(summary?.total_real_collections || 0).toLocaleString()}
           </div>
           <div className="metric-subtitle">
-            {summary?.real_transaction_count || 0} production live payments
+            {summary?.real_transaction_count || 0} real payments
+            {summary?.offline_transaction_count ? `, ${summary.offline_transaction_count} recorded by admins (₹${summary.total_offline_collections.toLocaleString()})` : ''}
           </div>
         </div>
 
@@ -258,6 +260,8 @@ export default function PaymentsTab({ societyId, showToast, onOpenRefund, onOpen
         </div>
       </div>
 
+      <BillsDue societyId={societyId} showToast={showToast} refreshKey={payments.length} onRecorded={loadPayments} />
+
       {/* Transactions Data Table */}
       <div className="card">
         <div className="table-container">
@@ -317,7 +321,21 @@ export default function PaymentsTab({ societyId, showToast, onOpenRefund, onOpen
                     </td>
 
                     <td>
-                      {p.is_test ? (
+                      {p.gateway_provider === 'offline' ? (
+                        <span
+                          title="Paid directly to the society admin and recorded here"
+                          style={{
+                            fontSize: '0.68rem',
+                            padding: '3px 8px',
+                            borderRadius: '4px',
+                            background: 'rgba(237, 237, 237, 0.06)',
+                            color: 'var(--text-primary)',
+                            fontWeight: 500,
+                          }}
+                        >
+                          RECORDED
+                        </span>
+                      ) : p.is_test ? (
                         <span style={{
                           fontSize: '0.68rem',
                           padding: '3px 8px',

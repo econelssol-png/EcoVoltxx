@@ -28,6 +28,11 @@ const MOCK_KEY_ID = 'rzp_mock_test_key_ecovolt';
 const MOCK_KEY_SECRET = 'mock_secret_key_ecovolt_charge';
 
 const PLATFORM_NAME = 'EcoVoltX EV Platform';
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+// Payments made directly to the society admin, recorded in the admin portal
+const OFFLINE_METHODS = { cash: 'Cash', upi: 'UPI', bank_transfer: 'Bank transfer', cheque: 'Cheque' };
+
 const PAYMENTS_OFF_MESSAGE =
   "Online payment isn't set up yet. Your bill stays due. Pay your society admin directly for now.";
 const PAYABLE_STATUSES = ['pending', 'failed'];
@@ -196,6 +201,19 @@ async function createPaymentOrder({ userId, societyId, invoiceId, sessionId, boo
       .where({ session_id: sessionId, status: 'success' })
       .first();
     if (existingPaid) throw new PaymentError('Charging session bill is already paid', 409);
+
+    // A charge on a monthly invoice is paid through that invoice
+    if (session.invoice_id) {
+      const invoice = await db('invoices').where({ id: session.invoice_id }).first();
+      if (invoice) {
+        throw new PaymentError(
+          invoice.status === 'paid'
+            ? 'This charge was paid with your monthly invoice'
+            : `This charge is on your ${MONTHS[invoice.month - 1]} ${invoice.year} invoice. Pay the invoice instead`,
+          409
+        );
+      }
+    }
 
     trustedAmount = parseFloat(session.cost);
     if (trustedAmount <= 0) trustedAmount = 10.0; // minimum fee if 0 kWh
@@ -740,7 +758,10 @@ async function processRefund({ paymentId, adminUserId, reason, amount }) {
       refundId = data.id;
       refundStatus = data.status === 'processed' ? 'processed' : 'requested';
     } else {
-      refundId = `ref_mock_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      // Demo and recorded (cash/UPI to the admin) payments: the refund is only
+      // recorded here; for a recorded payment the admin returns the money
+      const kind = payment.gateway_provider === 'offline' ? 'offline' : 'mock';
+      refundId = `ref_${kind}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     }
   } catch (err) {
     // Release the lock so the refund can be retried
@@ -788,6 +809,145 @@ async function processRefund({ paymentId, adminUserId, reason, amount }) {
 }
 
 /**
+ * Bills a society still has to collect: unpaid monthly invoices, and
+ * finished charging sessions that aren't paid and aren't on an invoice.
+ */
+async function listDueBills(societyId) {
+  const people = (q, table) => q
+    .join('users', `${table}.user_id`, 'users.id')
+    .leftJoin('society_members', function () {
+      this.on('society_members.user_id', '=', `${table}.user_id`)
+        .andOn('society_members.society_id', '=', `${table}.society_id`);
+    });
+
+  const invoices = await people(db('invoices'), 'invoices')
+    .where({ 'invoices.society_id': societyId })
+    .whereIn('invoices.status', ['pending', 'overdue'])
+    .where('invoices.total_amount', '>', 0)
+    .select('invoices.*', 'users.name as user_name', 'users.email as user_email', 'users.phone as user_phone', 'society_members.flat_number')
+    .orderBy([{ column: 'invoices.year' }, { column: 'invoices.month' }]);
+
+  const sessions = await people(db('charging_sessions'), 'charging_sessions')
+    .join('chargers', 'charging_sessions.charger_id', 'chargers.id')
+    .where({ 'charging_sessions.society_id': societyId, 'charging_sessions.status': 'completed' })
+    .where('charging_sessions.cost', '>', 0)
+    .whereNull('charging_sessions.invoice_id')
+    .whereNotExists(function () {
+      this.select(db.raw(1)).from('payments')
+        .whereRaw('payments.session_id = charging_sessions.id')
+        .andWhere('payments.status', 'success');
+    })
+    .select('charging_sessions.*', 'chargers.charger_number', 'users.name as user_name', 'users.email as user_email', 'users.phone as user_phone', 'society_members.flat_number')
+    .orderBy('charging_sessions.start_time');
+
+  const visitor = (email) => /^guest.*@ecovoltx\.public$/.test(email || '');
+
+  return [
+    ...invoices.map((i) => ({
+      type: 'invoice',
+      id: i.id,
+      user_id: i.user_id,
+      name: i.user_name,
+      flat_number: i.flat_number,
+      phone: i.user_phone,
+      is_visitor: visitor(i.user_email),
+      description: `${MONTHS[i.month - 1]} ${i.year} invoice (${i.session_count} charge${i.session_count === 1 ? '' : 's'})`,
+      date: i.due_date,
+      amount: parseFloat(i.total_amount),
+    })),
+    ...sessions.map((s) => ({
+      type: 'session',
+      id: s.id,
+      user_id: s.user_id,
+      name: s.user_name,
+      flat_number: s.flat_number,
+      phone: s.user_phone,
+      is_visitor: visitor(s.user_email),
+      description: `Charge on ${s.charger_number}, ${parseFloat(s.energy_kwh).toFixed(2)} kWh`,
+      date: s.start_time,
+      amount: parseFloat(s.cost),
+    })),
+  ];
+}
+
+/**
+ * Record a payment the resident or visitor made directly to the society
+ * admin (cash, UPI to the society, bank transfer, cheque). It is real money,
+ * so it counts in real collections, and marks the bill as paid.
+ */
+async function recordOfflinePayment({ societyId, type, id, method, reference, note, adminUserId }) {
+  const methodLabel = OFFLINE_METHODS[method];
+  if (!methodLabel) throw new PaymentError('Choose how it was paid: cash, UPI, bank transfer or cheque');
+  const ref = String(reference || '').trim().slice(0, 100) || null;
+  const memo = String(note || '').trim().slice(0, 250) || null;
+
+  let userId;
+  let amount;
+  let invoiceId = null;
+  let sessionId = null;
+  let what;
+
+  if (type === 'invoice') {
+    const invoice = await db('invoices').where({ id, society_id: societyId }).first();
+    if (!invoice) throw new PaymentError('Invoice not found', 404);
+    if (invoice.status === 'paid') throw new PaymentError('This invoice is already paid', 409);
+    userId = invoice.user_id;
+    amount = parseFloat(invoice.total_amount);
+    invoiceId = invoice.id;
+    what = `the ${MONTHS[invoice.month - 1]} ${invoice.year} invoice #${invoice.id}`;
+  } else if (type === 'session') {
+    const session = await db('charging_sessions').where({ id, society_id: societyId }).first();
+    if (!session) throw new PaymentError('Charging session not found', 404);
+    if (session.status !== 'completed') throw new PaymentError('Only a finished charge can be paid');
+    if (session.invoice_id) throw new PaymentError('This charge is on a monthly invoice. Record the payment against the invoice', 409);
+    const paid = await db('payments').where({ session_id: session.id, status: 'success' }).first();
+    if (paid) throw new PaymentError('This charge is already paid', 409);
+    userId = session.user_id;
+    amount = parseFloat(session.cost);
+    sessionId = session.id;
+    what = `charging session #${session.id}`;
+  } else {
+    throw new PaymentError('Choose an invoice or a charging session to record');
+  }
+
+  if (!Number.isFinite(amount) || amount <= 0) throw new PaymentError('Nothing is due on this bill');
+
+  const stamp = `${Date.now()}_${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  const [paymentId] = await db('payments').insert({
+    user_id: userId,
+    society_id: societyId,
+    invoice_id: invoiceId,
+    session_id: sessionId,
+    amount,
+    currency: 'INR',
+    method: methodLabel,
+    gateway_order_id: `OFF_${stamp}`,
+    order_reference: `OFF_${stamp}`,
+    transaction_reference: `TXN_${stamp}`,
+    is_test: false,
+    gateway_provider: 'offline',
+    status: 'pending',
+    refund_status: 'none',
+    refund_amount: 0,
+    metadata: JSON.stringify({ recorded_by: adminUserId, reference: ref, note: memo }),
+  });
+
+  const payment = await db('payments').where({ id: paymentId }).first();
+  await markPaymentSuccess(payment, { gatewayPaymentId: ref, method: methodLabel });
+
+  await db('integration_logs').insert({
+    society_id: societyId,
+    type: 'payment_recorded',
+    level: 'info',
+    source: 'admin',
+    message: `₹${amount} paid by ${methodLabel.toLowerCase()} for ${what}, recorded by admin #${adminUserId}`,
+    details: JSON.stringify({ paymentId, reference: ref, note: memo }),
+  });
+
+  return db('payments').where({ id: paymentId }).first();
+}
+
+/**
  * Generate a mock signature helper for tests and demo checkout
  */
 function generateMockSignature(gatewayOrderId, gatewayPaymentId) {
@@ -805,5 +965,7 @@ module.exports = {
   processWebhook,
   processRefund,
   refundBookingDeposit,
+  listDueBills,
+  recordOfflinePayment,
   generateMockSignature,
 };

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../AuthContext';
 import api from '../services/api';
 import { Clock, Zap, IndianRupee, Timer, CreditCard, FileText, CheckCircle } from 'lucide-react';
@@ -36,7 +37,14 @@ export default function Sessions() {
       <div className="history-list">
         {sessions.map(s => {
           const isCompleted = s.status === 'completed';
-          const isPaid = Boolean(s.payment_id || s.payment_status === 'success');
+          const paidOnItsOwn = Boolean(s.payment_id || s.payment_status === 'success');
+          // Charges on a monthly invoice are paid through that invoice
+          const invoiceName = s.invoice_month
+            ? new Date(s.invoice_year, s.invoice_month - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+            : '';
+          const paidByInvoice = !paidOnItsOwn && s.invoice_status === 'paid';
+          const onUnpaidInvoice = !paidOnItsOwn && Boolean(s.invoice_status) && s.invoice_status !== 'paid';
+          const isPaid = paidOnItsOwn || paidByInvoice;
           const cost = parseFloat(s.cost || 0);
 
           return (
@@ -98,7 +106,20 @@ export default function Sessions() {
               {/* Pay Now or View Receipt Action */}
               {isCompleted && cost > 0 && (
                 <div style={{ marginTop: '0.75rem', borderTop: '1px dashed #1f3325', paddingTop: '0.6rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  {isPaid ? (
+                  {paidByInvoice ? (
+                    <span style={{ fontSize: '0.75rem', color: '#00A651', display: 'flex', alignItems: 'center', gap: '3px', fontWeight: 600 }}>
+                      <CheckCircle size={13} /> Paid with your {invoiceName} invoice
+                    </span>
+                  ) : onUnpaidInvoice ? (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                      <span style={{ fontSize: '0.75rem', color: '#f59e0b' }}>
+                        On your {invoiceName} invoice
+                      </span>
+                      <Link to="/billing" className="btn btn-secondary btn-sm" style={{ fontSize: '0.75rem', padding: '0.25rem 0.5rem' }}>
+                        <FileText size={12} /> View invoice
+                      </Link>
+                    </div>
+                  ) : isPaid ? (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
                       <span style={{ fontSize: '0.75rem', color: '#00A651', display: 'flex', alignItems: 'center', gap: '3px', fontWeight: 600 }}>
                         <CheckCircle size={13} /> Bill Paid ({s.payment_reference || 'VERIFIED'})
@@ -113,6 +134,7 @@ export default function Sessions() {
                           society_name: society?.name,
                           flat_number: society?.flat_number,
                           transaction_reference: s.payment_reference,
+                          method: s.payment_method,
                         })}
                         style={{ fontSize: '0.75rem', padding: '0.25rem 0.5rem' }}
                       >
