@@ -20,6 +20,9 @@ yarn-error.log*
 # Local database (contains user accounts & password hashes; created and seeded on first start)
 server/data/*.db
 
+# Nightly database backups
+server/data/backups/
+
 # Database temporary files
 server/data/*.db-shm
 server/data/*.db-wal

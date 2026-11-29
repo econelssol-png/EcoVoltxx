@@ -60,6 +60,7 @@ Set these as environment variables on the host, or in `server/.env` locally. `se
 | `CORS_ORIGIN` | no | Your public address, like `https://ecovoltx.example.com` |
 | `CHARGER_SIMULATOR` | no | Simulated charging sessions; follows `DEMO_MODE` |
 | `API_RATE_LIMIT` | no | API requests per client address per 15 minutes; defaults to 1000. Sign-in stays limited to 30 attempts |
+| `BACKUP_KEEP_DAYS` | no | How many nightly database copies to keep; defaults to 7 |
 | `PAYMENT_MODE` | no | `test` or `live`. Must match the key (`rzp_test_` or `rzp_live_`), or online payment stays off; left empty, the key decides. Without Razorpay keys, online payment is off and bills stay due; the `mock` demo provider works only while `DEMO_MODE` is on |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | for payments | Razorpay API keys |
 | `RAZORPAY_WEBHOOK_SECRET` | for payments | Webhooks are refused until this is set |
@@ -102,6 +103,14 @@ docker compose up -d --build
 
 - **Payments:** add Razorpay test keys and set `PAYMENT_MODE=test`. In the Razorpay dashboard, point a webhook at `https://<your-domain>/api/payments/webhook` with the same secret as `RAZORPAY_WEBHOOK_SECRET`. Make one test payment and one refund, then switch to live keys and `PAYMENT_MODE=live`.
 - **Real chargers:** in the admin portal, open Hardware (OCPP) and set the server address to `wss://<your-domain>/ocpp`. Each charger connects to `wss://<your-domain>/ocpp/<charger-number>` with its auth key, as `?token=<key>` or as the HTTP Basic auth password. New chargers are hardware chargers unless demo mode is on.
+
+## Backups
+
+With the built-in SQLite database, the server saves a copy of the whole database every night from 03:00 India time to `server/data/backups/ecovoltx-YYYY-MM-DD.db`, next to the database on the same volume, and keeps the last 7. Super admins can download a fresh copy, or any nightly one, from **Backups** in the admin portal. Keep a downloaded copy somewhere off the server, because the nightly copies are lost with the volume.
+
+Backup files contain every account, password hash and payment record, so keep them private.
+
+To restore: stop the service, replace `server/data/societycharge.db` with the backup file, delete `societycharge.db-wal` and `societycharge.db-shm` next to it, and start the service again. On Railway, the Pro plan also offers volume backups with one-click restore.
 
 ## Tests
 

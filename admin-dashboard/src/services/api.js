@@ -247,6 +247,41 @@ class AdminApiService {
     return this.request('/payments/config');
   }
 
+  // ── Database backups (super admin) ────────────────────
+  getBackups() {
+    return this.request('/admin/backups');
+  }
+
+  /**
+   * Download a backup file: a fresh copy, or a nightly one by name.
+   * Saves it through the browser and returns { filename, size }.
+   */
+  async downloadBackup(name) {
+    const url = `${API_BASE}/admin/backups/download${name ? `?name=${encodeURIComponent(name)}` : ''}`;
+    const get = () => fetch(url, { headers: this.token ? { Authorization: `Bearer ${this.token}` } : {} });
+
+    let res = await get();
+    if (res.status === 401 && this.refreshToken && await this.refreshAccessToken()) {
+      res = await get();
+    }
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `Download failed (${res.status})`);
+    }
+
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const filename = /filename="?([^";]+)"?/.exec(disposition)?.[1] || name || 'ecovoltx-backup.db';
+    const blob = await res.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    return { filename, size: blob.size };
+  }
+
   getSocietyPayments(societyId) {
     return this.request(`/payments/society/${societyId}`);
   }

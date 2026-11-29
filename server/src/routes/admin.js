@@ -15,6 +15,9 @@ const bcrypt = require('bcryptjs');
 const db = require('../db/knex');
 const { authenticate } = require('../middleware/auth');
 const { requireRole } = require('../middleware/rbac');
+const backupService = require('../services/backupService');
+const localTime = require('../utils/localTime');
+const fs = require('fs');
 
 const router = express.Router();
 
@@ -326,6 +329,59 @@ router.get('/societies/:id/analytics', async (req, res) => {
   } catch (err) {
     console.error('Society analytics error:', err);
     res.status(500).json({ error: 'Failed to get analytics' });
+  }
+});
+
+// ── Database backups ─────────────────────────────────────
+// Nightly copies kept on the server, and downloads for safekeeping elsewhere.
+// Backup files hold every account and payment record: super admins only
+// (enforced for this whole router above).
+
+router.get('/backups', (req, res) => {
+  res.json({
+    enabled: backupService.enabled(),
+    keep: backupService.KEEP,
+    nightly_hour: backupService.NIGHTLY_HOUR,
+    backups: backupService.listBackups(),
+  });
+});
+
+router.get('/backups/download', async (req, res) => {
+  if (!backupService.enabled()) {
+    return res.status(400).json({ error: 'Backups are only available for the built-in SQLite database' });
+  }
+
+  let file;
+  let filename;
+  let temporary = false;
+  try {
+    if (req.query.name) {
+      // A nightly copy, by its exact file name
+      file = backupService.nightlyPath(req.query.name);
+      if (!file) return res.status(404).json({ error: 'Backup not found' });
+      filename = req.query.name;
+    } else {
+      // A fresh copy made now
+      file = await backupService.createDownload();
+      temporary = true;
+      filename = `ecovoltx-${localTime.today()}-${localTime.time().replace(':', '')}.db`;
+    }
+
+    await db('integration_logs').insert({
+      type: 'backup_download',
+      level: 'warn',
+      source: 'admin',
+      message: `Database backup ${filename} downloaded by admin #${req.user.id}`,
+      details: JSON.stringify({ filename, ip: req.ip }),
+    });
+
+    res.download(file, filename, () => {
+      if (temporary) fs.unlink(file, () => {});
+    });
+  } catch (err) {
+    if (temporary && file) fs.unlink(file, () => {});
+    console.error('Backup download error:', err);
+    res.status(500).json({ error: 'Failed to create the backup' });
   }
 });
 

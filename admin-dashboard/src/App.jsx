@@ -34,7 +34,8 @@ import {
   Activity,
   FileText,
   Terminal,
-  Cpu
+  Cpu,
+  DatabaseBackup
 } from 'lucide-react';
 
 import ChargerConfigTab from './components/ChargerConfigTab';
@@ -47,12 +48,13 @@ import ChangePasswordModal from './components/ChangePasswordModal';
 import EditSocietyModal from './components/EditSocietyModal';
 import EditChargerModal from './components/EditChargerModal';
 import ReceiptModal from './components/ReceiptModal';
+import BackupsTab from './components/BackupsTab';
 
 const TAB_TITLES = {
   dashboard: 'Dashboard', chargers: 'Chargers', 'ocpp-config': 'Hardware (OCPP)', residents: 'Residents',
   bookings: 'Bookings', sessions: 'Sessions', payments: 'Payments', subscription: 'Plan', tariffs: 'Tariffs',
   reports: 'Reports', logs: 'Integration logs', announcements: 'Announcements',
-  'platform-subscriptions': 'Subscriptions', societies: 'Societies',
+  'platform-subscriptions': 'Subscriptions', societies: 'Societies', backups: 'Backups',
 };
 
 export default function App() {
@@ -590,6 +592,12 @@ export default function App() {
                 onClick={() => setCurrentTab('societies')}
               >
                 <Building size={18} /> Societies
+              </button>
+              <button
+                className={`nav-item ${currentTab === 'backups' ? 'active' : ''}`}
+                onClick={() => setCurrentTab('backups')}
+              >
+                <DatabaseBackup size={18} /> Backups
               </button>
             </>
           )}
@@ -2045,6 +2053,11 @@ export default function App() {
                 </form>
               </div>
             </div>
+          )}
+
+          {/* SUPER ADMIN DATABASE BACKUPS */}
+          {currentTab === 'backups' && isSuperAdmin && (
+            <BackupsTab showToast={showToast} />
           )}
 
           {/* TAB 9: SUPER ADMIN SOCIETIES DIRECTORY */}

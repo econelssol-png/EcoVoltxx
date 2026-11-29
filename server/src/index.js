@@ -321,6 +321,8 @@ async function startServer() {
     const paymentProblem = paymentService.getPaymentSetupProblem();
     if (paymentProblem) console.warn(`[Payments] ${paymentProblem}`);
     else console.log(`[Payments] ${paymentService.getGatewayConfig().description}`);
+
+    require('./services/backupService').start();
   } catch (err) {
     console.error('[DB] Database initialization notice:', err.message);
   }

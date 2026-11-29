@@ -17,6 +17,16 @@ function today(now = new Date()) {
   return new Date(now.getTime() + OFFSET_MS).toISOString().slice(0, 10);
 }
 
+/** The hour (0-23) in India right now */
+function hour(now = new Date()) {
+  return new Date(now.getTime() + OFFSET_MS).getUTCHours();
+}
+
+/** The time in India right now, as HH:MM */
+function time(now = new Date()) {
+  return new Date(now.getTime() + OFFSET_MS).toISOString().slice(11, 16);
+}
+
 /** A YYYY-MM-DD date moved by a number of days */
 function addDays(date, days) {
   const d = new Date(`${date}T00:00:00Z`);
@@ -34,4 +44,4 @@ function hasStarted(date, time, now = new Date()) {
   return slotStart(date, time).getTime() <= now.getTime();
 }
 
-module.exports = { DATE_RE, TIME_RE, today, addDays, slotStart, hasStarted };
+module.exports = { DATE_RE, TIME_RE, today, hour, time, addDays, slotStart, hasStarted };
